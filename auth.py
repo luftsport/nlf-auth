@@ -44,8 +44,8 @@ def generate_state(payload, expiry=JWT_LIFE_SPAN):
     """
     data = payload.copy()
     data['iss'] = ISSUER
-    data['exp'] = time.time() + expiry
-    data['iat'] = time.time()
+    data['exp'] = int(time.time()) + expiry
+    data['iat'] = int(time.time())
     # data['aud'] = data.get('client_id', '')
     data['jti'] = create_jti()
     state = jwt.encode(data, key=get_certificate_key(data.get('client_id', '')), algorithm='RS256')
@@ -231,8 +231,8 @@ class Auth:
 
         payload = {
             "iss": ISSUER,
-            "exp": time.time() + expiry,
-            "iat": time.time(),
+            "exp": int(time.time()) + expiry,
+            "iat": int(time.time()),
             "person_id": self.person_id,
             "melwin_id": self.melwin_id,
             "client_id": self.client_id,
@@ -241,9 +241,10 @@ class Auth:
             "last_name": self.last_name,
             "email": self.email,
             "activities": self.activities,
-            "jit": create_jti()
+            "jti": create_jti()
             # "scope": self.client.get('scope', 'read')
-        }  # "aud": self.client_id,
+            # "aud": self.client_id,
+        }
 
         if state is not None:
             payload['state'] = state
@@ -260,10 +261,10 @@ class Auth:
         """
         payload = {
             "iss": ISSUER,
-            "exp": time.time() + expiry,
-            "iat": time.time(),
+            "exp": int(time.time()) + expiry,
+            "iat": int(time.time()),
             "client_id": self.client_id,
-            "jit": create_jti()
+            "jti": create_jti(expiry)
         }
         refresh_token = jwt.encode(payload,
                                    get_certificate_key(client_id=self.client_id, cert='private'),
@@ -292,8 +293,8 @@ class Auth:
 
         payload = {
             "iss": ISSUER,
-            "exp": time.time() + expiry,
-            "iat": time.time(),
+            "exp": int(time.time()) + expiry,
+            "iat": int(time.time()),
             "person_id": self.person_id,
             "melwin_id": self.melwin_id,
             "client_id": self.client_id,
@@ -304,7 +305,7 @@ class Auth:
             "activities": self.activities,
             "aud": self.client_id,
             "sub": self.email,
-            "jit": create_jti()
+            "jti": create_jti(expiry)
         }
 
         if CLIENTS[self.client_id].get('roles', False) is True:

@@ -10,6 +10,7 @@ from settings import (
     CLIENT_BASE_URL,
     CLIENT_ID,
     ALLOWED_STATE_REQUEST_KEYS,
+    LEGACY_CLIENTS_ALLOWED,
     SERVER_BASE_URL,
     SERVER_PROXY_SIGNING,
     SERVER_PROXY_AUTH,
@@ -39,6 +40,8 @@ import base64
 app = Flask(__name__)
 app.logger.setLevel(logging.DEBUG)
 
+from jti import init_db
+init_db()
 
 def _b64url_uint(val: int) -> str:
     """Convert integer to base64url without padding (for RSA n/e)."""
@@ -205,15 +208,12 @@ def oidc_proxy_chain():
 @app.route('/{}'.format(SERVER_PROXY_SIGNING), methods=['GET'])
 def oidc_ret():
     try:
-        token = None
-
         state = request.args.get('state')
-        args = decode_state(state=state)
-        client_state = args.get('state', None)
-
-        _auth = Auth(client_id=args.get('client_id', None))
-
         decoded_state = decode_state(state=state)
+        client_state = decoded_state.get('state', None)
+
+        _auth = Auth(client_id=decoded_state.get('client_id', None))
+
         oidc = OIDC()
 
         authz_status, authorization = oidc.get_authorization(code=request.args.get('code', None))
@@ -232,13 +232,13 @@ def oidc_ret():
                     # Verify org!
                     if _auth.verify_org() is not True:
                         return process_error('access_denied',
-                                             redirect_uri=args.get('redirect_uri', None),
-                                             shebang=args.get('shebang', False))
+                                             redirect_uri=decoded_state.get('redirect_uri', None),
+                                             shebang=decoded_state.get('shebang', False))
                     # Verify activity!
                     if _auth.verify_activity() is not True:
                         return process_error('access_denied',
-                                             redirect_uri=args.get('redirect_uri', None),
-                                             shebang=args.get('shebang', False))
+                                             redirect_uri=decoded_state.get('redirect_uri', None),
+                                             shebang=decoded_state.get('shebang', False))
 
                     _auth._get_melwin_id(person_id)
 
@@ -254,17 +254,17 @@ def oidc_ret():
                     }
                     if client_state is not None:
                         new_entries['state'] = client_state
-                    return redirect(process_redirect_uri(args.get('redirect_uri', None), new_entries, args.get('shebang', False)), code=302)
+                    return redirect(process_redirect_uri(decoded_state.get('redirect_uri', None), new_entries, decoded_state.get('shebang', False)), code=302)
         else:
             return process_error('access_denied',
-                                 redirect_uri=args.get('redirect_uri', None),
-                                 shebang=args.get('shebang', False))
+                                 redirect_uri=decoded_state.get('redirect_uri', None),
+                                 shebang=decoded_state.get('shebang', False))
     except Exception as e:
-        app.logger.exception('Could not authenticate')
+        app.logger.exception('Could not authenticate, state is: {}'.format(state))
 
     return process_error('server_error',
-                         redirect_uri=args.get('redirect_uri', None),
-                         shebang=args.get('shebang', False))
+                         redirect_uri=state.get('redirect_uri', None),
+                         shebang=state.get('shebang', False))
 
 
 @app.route('/', defaults={'path': ''})
@@ -293,6 +293,7 @@ def wrong_method():
 
 @app.route('/revoke', methods=['POST'])
 def revoke():
+    abort(404)
     token = request.get_json(force=True).get('access_token', None)
     client_id = request.get_json(force=True).get('client_id', None)
 
@@ -365,50 +366,64 @@ def introspection():
 ##### Legacy token endpoint and user info endpoint for compatibility with older clients #####
 @app.route('/confluence/token', methods=['POST'])
 def confluence_token():
-    token = request.form.get('code', None)
-    client_id = request.form.get('client_id', None)
-    redirect_uri = request.form.get('redirect_uri', None)
-    grant_type = request.form.get('grant_type', None)
-    client_secret = request.form.get('client_secret', None)
-    scope = request.form.get('scope', 'read')
+    try:
+        token = request.form.get('code', None)
+        client_id = request.form.get('client_id', None)
+        redirect_uri = request.form.get('redirect_uri', None)
+        grant_type = request.form.get('grant_type', None)
+        client_secret = request.form.get('client_secret', None)
+        scope = request.form.get('scope', 'read')
 
-    if grant_type == 'authorization_code':
+        if None in [client_id, redirect_uri, token, client_secret]:
+            return process_error('invalid_request', redirect_uri=redirect_uri)
 
-        _auth = Auth(client_id)
+        if grant_type == 'authorization_code':
 
-        if token is not None and _auth.verify_client_secret(client_secret):
-            if _auth.verify_token(token) is True:
-                _auth.person_id = _auth.decoded_token.get('person_id')
-                _auth.client_id = _auth.decoded_token.get('client_id')
-                _auth.melwin_id = _auth.decoded_token.get('melwin_id', 0)
+            _auth = Auth(client_id)
 
-                access_token = _auth.generate_access_token(expiry=JWT_INTITAL)
-                refresh_token = _auth.generate_refresh_token(expiry=JWT_INTITAL)
-                id_token = _auth.generate_id_token(expiry=JWT_INTITAL)
-                state = _auth.decoded_token.get('state', None)
+            if _auth._get_client() is None or len(_auth._get_client()) == 0 or  _auth._get_client() not in LEGACY_CLIENTS_ALLOWED:
+                return process_error('invalid_request')
 
-                new_entries = {
-                    "access_token": access_token,
-                    "token_type": "Bearer",
-                    "expires_in": JWT_INTITAL,  # _auth.decoded_token.get('exp'),
-                    "refresh_token": refresh_token,
-                    "id_token": id_token,
-                    "scope": scope,
-                    "person_id": _auth.decoded_token.get('person_id'),
-                }
+            if not _auth.verify_redirect_uri(redirect_uri):
+                return process_error('invalid_request')
 
-                if state is not None:
-                    new_entries['state'] = state
+            if scope is None or _auth.verify_scope(scope) is False:
+                return process_error('invalid_scope', redirect_uri=redirect_uri)
 
-                return jsonify(new_entries), 200
-                # if 'nlf.discourse.group' in redirect_uri:
-                #    redirect_uri = redirect_uri.split('/callback')[0]
-                # return redirect(process_redirect_uri(redirect_uri, new_entries, False), code=301)
+            if token is not None and _auth.verify_client_secret(client_secret) is True:
+                if _auth.verify_token(token) is True:
+                    _auth.person_id = _auth.decoded_token.get('person_id')
+                    _auth.client_id = _auth.decoded_token.get('client_id')
+                    _auth.melwin_id = _auth.decoded_token.get('melwin_id', 0)
 
-        return json.dumps({
-            'error': 'access_denied'
-        }), 401
+                    access_token = _auth.generate_access_token(expiry=JWT_INTITAL)
+                    refresh_token = _auth.generate_refresh_token(expiry=JWT_INTITAL)
+                    id_token = _auth.generate_id_token(expiry=JWT_INTITAL)
+                    state = _auth.decoded_token.get('state', None)
 
+                    new_entries = {
+                        "access_token": token,
+                        "token_type": "Bearer",
+                        "expires_in": JWT_INTITAL,  # _auth.decoded_token.get('exp'),
+                        "refresh_token": refresh_token,
+                        "id_token": id_token,
+                        "scope": _auth.client.get('scope', 'read'),
+                        "person_id": _auth.decoded_token.get('person_id'),
+                    }
+
+                    if state is not None:
+                        new_entries['state'] = state
+
+                    return jsonify(new_entries), 200
+                    # if 'nlf.discourse.group' in redirect_uri:
+                    #    redirect_uri = redirect_uri.split('/callback')[0]
+                    # return redirect(process_redirect_uri(redirect_uri, new_entries, False), code=301)
+
+            return json.dumps({
+                'error': 'access_denied'
+            }), 401
+    except Exception as e:
+        app.logger.exception("")
     return json.dumps({
         'error': 'unsupported_response_type'
     }), 401
@@ -417,28 +432,45 @@ def confluence_token():
 @app.route('/confluence/user', methods=['GET'])
 def confluence_user():
     try:
-        authorzation = request.headers.get('Authorization')
-        token = authorzation.strip().split('Bearer ')[1]
+        auth_header = request.headers.get('Authorization', '')
+        if not auth_header:
+            return jsonify({"error": "invalid_request", "error_description": "Authorization header missing"}), 401
 
+        parts = auth_header.split()
+        if len(parts) != 2 or parts[0].lower() != 'bearer':
+            return jsonify({"error": "invalid_request", "error_description": "Invalid Authorization header format"}), 401
+
+        token = parts[1]
+
+        # Verify client_id and the token
         _auth = Auth(None)
         client_id = _auth.get_client_id_from_token(token)
 
-        if None not in [token, client_id]:
+        if not client_id:
+            return jsonify({"error": "invalid_token"}), 401
 
-            _auth = Auth(client_id)
+        _auth = Auth(client_id)
 
-            if _auth.verify_token(token) is True:
+        if _auth._get_client() is None or len(_auth._get_client()) == 0 or _auth._get_client() not in LEGACY_CLIENTS_ALLOWED:
+            return process_error('invalid_request')
 
-                person_id = _auth.decoded_token.get('person_id', 0)
+        if not _auth.verify_token(token):
+            return jsonify({"error": "invalid_token"}), 401
 
-                if person_id is not False and person_id > 0:
-                    _status, first_name, last_name, email = get_lungo_person(person_id)
-                    # @TODO get real name from Lungo
-                    return json.dumps({
-                        'person_id': person_id,
-                        'email': email,
-                        'name': first_name.strip() + ' ' + last_name.strip()
-                    }), 200
+        claims = _auth.decoded_token  # set by verify_token()
+
+        # Make response from whitelist
+        userinfo = {k: claims[k] for k in OIDC_USERINFO_CLAIMS if k in claims}
+
+        person_id = _auth.decoded_token.get('person_id', 0)
+
+        if person_id is not False and person_id > 0:
+            _status, first_name, last_name, email = get_lungo_person(person_id)
+            return json.dumps({
+                'person_id': person_id,
+                'email': email,
+                'name': first_name.strip() + ' ' + last_name.strip()
+            }), 200
 
     except Exception as e:
         app.logger.exception('Could not get Confluence User')
@@ -450,58 +482,61 @@ def confluence_user():
 
 @app.route('/token', methods=['POST'])
 def token():
-    token = request.form.get('code', None)
-    client_id = request.form.get('client_id', None)
-    redirect_uri = request.form.get('redirect_uri', None)
-    grant_type = request.form.get('grant_type', None)
-    client_secret = request.form.get('client_secret', None)
-    scope = request.form.get('scope', 'read')
+    try:
+        token = request.form.get('code', None)
+        client_id = request.form.get('client_id', None)
+        redirect_uri = request.form.get('redirect_uri', None)
+        grant_type = request.form.get('grant_type', None)
+        client_secret = request.form.get('client_secret', None)
+        scope = request.form.get('scope', 'read')
 
-    if None in [client_id, redirect_uri, token, client_secret]:
-        return process_error('invalid_request', redirect_uri=redirect_uri)
+        if None in [client_id, redirect_uri, token, client_secret]:
+            return process_error('invalid_request', redirect_uri=redirect_uri)
 
-    if grant_type == 'authorization_code':
+        if grant_type == 'authorization_code':
 
-        _auth = Auth(client_id)
+            _auth = Auth(client_id)
 
-        if _auth._get_client() is None or len(_auth._get_client()) == 0:
-            return process_error('invalid_request')
+            if _auth._get_client() is None or len(_auth._get_client()) == 0:
+                return process_error('invalid_request')
 
-        if not _auth.verify_redirect_uri(redirect_uri):
-            return process_error('invalid_request')
+            if not _auth.verify_redirect_uri(redirect_uri):
+                return process_error('invalid_request')
 
-        if scope is None or _auth.verify_scope(scope) is False:
-            return process_error('invalid_scope', redirect_uri=redirect_uri)
+            if scope is None or _auth.verify_scope(scope) is False:
+                return process_error('invalid_scope', redirect_uri=redirect_uri)
 
-        if token is not None and _auth.verify_client_secret(client_secret) is True:
-            if _auth.verify_token(token) is True:
-                _auth.person_id = _auth.decoded_token.get('person_id')
-                _auth.client_id = _auth.decoded_token.get('client_id')
-                _auth.melwin_id = _auth.decoded_token.get('melwin_id', 0)
+            if token is not None and _auth.verify_client_secret(client_secret) is True:
+                if _auth.verify_token(token) is True:
+                    _auth.person_id = _auth.decoded_token.get('person_id')
+                    _auth.client_id = _auth.decoded_token.get('client_id')
+                    _auth.melwin_id = _auth.decoded_token.get('melwin_id', 0)
 
-                access_token = _auth.generate_access_token(expiry=JWT_INTITAL)
-                refresh_token = _auth.generate_refresh_token(expiry=JWT_INTITAL)
-                id_token = _auth.generate_id_token(expiry=JWT_INTITAL)
-                state = _auth.decoded_token.get('state', None)
+                    access_token = _auth.generate_access_token(expiry=JWT_INTITAL)
+                    refresh_token = _auth.generate_refresh_token(expiry=JWT_INTITAL)
+                    id_token = _auth.generate_id_token(expiry=JWT_INTITAL)
+                    state = _auth.decoded_token.get('state', None)
 
-                new_entries = {
-                    "access_token": access_token,
-                    "token_type": "Bearer",
-                    "expires_in": JWT_INTITAL,  # _auth.decoded_token.get('exp'),
-                    "refresh_token": refresh_token,
-                    "id_token": id_token,
-                    "scope": scope,
-                    "person_id": _auth.decoded_token.get('person_id'),
-                }
+                    new_entries = {
+                        "access_token": access_token,
+                        "token_type": "Bearer",
+                        "expires_in": JWT_INTITAL,  # _auth.decoded_token.get('exp'),
+                        "refresh_token": refresh_token,
+                        "id_token": id_token,
+                        "scope": scope,
+                        "person_id": _auth.decoded_token.get('person_id'),
+                    }
 
-                if state is not None:
-                    new_entries['state'] = state
+                    if state is not None:
+                        new_entries['state'] = state
 
-                return jsonify(new_entries), 200
+                    return jsonify(new_entries), 200
 
-        return json.dumps({
-            'error': 'access_denied'
-        }), 401
+            return json.dumps({
+                'error': 'access_denied'
+            }), 401
+    except Exception as e:
+        app.logger.exception("Error while generating access_token")
 
     return json.dumps({
         'error': 'unsupported_response_type'
@@ -615,13 +650,11 @@ def get_avatar():
     claims = _auth.decoded_token
     userinfo = {k: claims[k] for k in OIDC_USERINFO_CLAIMS if k in claims}
 
-    # Okey he is authenticated let's get the avatar from Lungo
     status, avatar = get_lungo_avatar(userinfo.get('person_id', None))
     if status is False or avatar is None:
         abort(404, description="Avatar not found")
 
     try:
-        # 2. Clean the string if it contains the data URI prefix (e.g., "data:image/png;base64,")
         if "," in avatar:
             base64_data = avatar.split(",")[1]
         else:

@@ -25,13 +25,17 @@ def create_jti(expires_in=JWT_INTITAL):
         jti = str(uuid.uuid4())
         expires_at = int(time.time()) + expires_in
         with sqlite3.connect(DB_PATH) as conn:
-            conn.execute(
+            r = conn.execute(
                 "INSERT INTO issued_jtis (jti, expires_at) VALUES (?, ?)",
                 (jti, int(expires_at))
             )
-        return jti
+            if r.rowcount == 1:
+                return jti
+
     except Exception as e:
         app.logger.exception("Error creating JTI")
+
+    raise sqlite3.OperationalError(f"Unexpected results from SQL transaction, bailing")
 
 
 def redeem_jti(jti: str) -> dict:
@@ -61,12 +65,12 @@ def redeem_jti(jti: str) -> dict:
                 WHERE jti = ?
                   AND expires_at >= ?
                 """,
-                (parsed_uuid, now_ts),
+                (str(parsed_uuid), now_ts),
             )
 
             if cursor.rowcount == 0:
                 app.logger.error("Token is invalid, already used, or expired")
-            elif cursor.rowcount == 0:  # Excactly one valid jti deleted
+            elif cursor.rowcount == 1:  # Excactly one valid jti deleted
                 return True
     except Exception as e:
         app.logger.exception("Error looking up jti for user")
