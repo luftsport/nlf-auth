@@ -1,8 +1,19 @@
 import jwt
 import time
-from settings import CLIENTS, ISSUER, JWT_LIFE_SPAN, PUBLIC, DO_NOT_VERIFY_ACTIVITY_FOR_PERSONS, DO_NOT_VERIFY_ORGS_FOR_PERSONS
+from settings import (
+    CLIENTS,
+    CLIENT_ID_PATTERN,
+    ISSUER,
+    JWT_LIFE_SPAN,
+    PUBLIC,
+    DO_NOT_VERIFY_ACTIVITY_FOR_PERSONS,
+    DO_NOT_VERIFY_ORGS_FOR_PERSONS,
+    ALLOWED_STATE_REQUEST_KEYS
+)
 import lungo
 from flask import current_app as app
+import hmac
+from jti import create_jti, redeem_jti
 
 
 def get_certificate_key(client_id, cert='private'):
@@ -14,6 +25,19 @@ def get_certificate_key(client_id, cert='private'):
     return certificate
 
 
+def _verify_client_id(client_id):
+    if not isinstance(client_id, str):
+        return False
+    if bool(CLIENT_ID_PATTERN.fullmatch(client_id)) is True:
+        try:
+            for client, config in CLIENTS.items():
+                if hmac.compare_digest(client_id, client):
+                    return True
+        except Exception as e:
+            app.logger.exception('Error checking client_id: %s', e)
+    return False
+
+
 def generate_state(payload, expiry=JWT_LIFE_SPAN):
     """
     :return:
@@ -23,35 +47,41 @@ def generate_state(payload, expiry=JWT_LIFE_SPAN):
     data['exp'] = time.time() + expiry
     data['iat'] = time.time()
     # data['aud'] = data.get('client_id', '')
+    data['jti'] = create_jti()
     state = jwt.encode(data, key=get_certificate_key(data.get('client_id', '')), algorithm='RS256')
 
     return state
 
 
-def decode_state(state, verify=True):
+def decode_state(state):
     try:
+        # Do not verify signature here, as we need to get the client_id first to get the public key
         claims = jwt.decode(state, options={"verify_signature": False}, algorithms=['RS256'])
-        if verify is True:
-            try:
+        try:
+            if _verify_client_id(claims.get('client_id')) is True:
                 jwt.decode(jwt=state,
                            key=get_certificate_key(claims.get('client_id'), cert='public'),
                            issuer=ISSUER,
-                           algorithms=['RS256'], options={"verify_signature": False})
-            except (jwt.exceptions.InvalidTokenError,
-                    jwt.exceptions.InvalidSignatureError,
-                    jwt.exceptions.InvalidIssuerError,
-                    jwt.exceptions.ExpiredSignatureError) as e:
-                return {}
-
-        return claims
+                           algorithms=['RS256'], options={"verify_signature": True})
+                if redeem_jti(claims.get('jti')) is True:
+                    return claims
+        except (jwt.exceptions.InvalidTokenError,
+                jwt.exceptions.InvalidSignatureError,
+                jwt.exceptions.InvalidIssuerError,
+                jwt.exceptions.ExpiredSignatureError) as e:
+            app.logger.exception('Could not decode state (JWT Exception): %s', e)
+        except Exception as e:
+            app.logger.exception('Could not decode state (Unknown Exception): %s', e)
 
     except (jwt.exceptions.InvalidTokenError,
             jwt.exceptions.InvalidSignatureError,
             jwt.exceptions.InvalidIssuerError,
             jwt.exceptions.ExpiredSignatureError):
-        app.logger.exception('Could not decode state')
+        app.logger.exception('Could not decode state (JWT Exception)')
+    except Exception as e:
+        app.logger.exception('Could not decode state (Unknown Exception)')
 
-    return None
+    raise Exception('Error decoding state')
 
 
 class Auth:
@@ -66,6 +96,8 @@ class Auth:
         self.melwin_id = None
 
         self.client = None
+        if self.verify_client_id(client_id) is False:
+            raise ValueError('Invalid client_id')
         self.client_id = client_id
         self._set_client()
         self.decoded_token = None
@@ -128,11 +160,8 @@ class Auth:
 
         return False
 
-    def get_melwin_id(self, person_id):
-        try:
-            melwin_status, self.melwin_id = lungo.get_melwin_id(person_id)
-        except:
-            self.melwin_id = None
+    def verify_client_id(self, client_id: str) -> bool:
+        return _verify_client_id(client_id)
 
     def verify_redirect_uri(self, redirect_uri):
 
@@ -162,6 +191,19 @@ class Auth:
                 return True
 
         return False
+
+    def verify_state(self, state):
+        if self.client is not None:
+            if len([x for x in ALLOWED_STATE_REQUEST_KEYS if x not in state.keys()]) == 0:
+                return True
+
+        return False
+
+    def _get_melwin_id(self, person_id):
+        try:
+            melwin_status, self.melwin_id = lungo.get_melwin_id(person_id)
+        except:
+            self.melwin_id = None
 
     def _get_nif_api_person(self, person_id):
         from oidc import OIDC
@@ -199,6 +241,7 @@ class Auth:
             "last_name": self.last_name,
             "email": self.email,
             "activities": self.activities,
+            "jit": create_jti()
             # "scope": self.client.get('scope', 'read')
         }  # "aud": self.client_id,
 
@@ -219,7 +262,8 @@ class Auth:
             "iss": ISSUER,
             "exp": time.time() + expiry,
             "iat": time.time(),
-            "client_id": self.client_id
+            "client_id": self.client_id,
+            "jit": create_jti()
         }
         refresh_token = jwt.encode(payload,
                                    get_certificate_key(client_id=self.client_id, cert='private'),
@@ -260,6 +304,7 @@ class Auth:
             "activities": self.activities,
             "aud": self.client_id,
             "sub": self.email,
+            "jit": create_jti()
         }
 
         if CLIENTS[self.client_id].get('roles', False) is True:
@@ -281,17 +326,21 @@ class Auth:
                                             get_certificate_key(client_id=self.client_id, cert='public'),
                                             issuer=ISSUER,
                                             algorithms=['RS256'])
-            return True
+            if redeem_jti(self.decoded_token.get('jti')) is True:
+                return True
 
         except (jwt.exceptions.InvalidTokenError,
                 jwt.exceptions.InvalidSignatureError,
                 jwt.exceptions.InvalidIssuerError,
                 jwt.exceptions.ExpiredSignatureError):
             app.logger.exception('Could not verify token')
+        except Exception as e:
+            app.logger.exception('Could not verify token (Unknown Exception): %s', e)
         return False
 
     def get_client_id_from_token(self, token):
         try:
+            # Cannot verify wo client id
             claims = jwt.decode(token, options={"verify_signature": False}, algorithms=['RS256'])
 
             return claims.get('client_id')
@@ -309,12 +358,11 @@ class Auth:
         try:
             decoded_token = jwt.decode(token,
                                        get_certificate_key(client_id=self.client_id, cert='public'),
-                                       options={'verify_exp': False},
                                        issuer=ISSUER,
                                        algorithms=['RS256'])
-
-            self.person_id = decoded_token.get('person_id', None)
-            return self.generate_access_token()
+            if redeem_jti(decoded_token.get('jti')) is True:
+                self.person_id = decoded_token.get('person_id', None)
+                return self.generate_access_token()
 
         except (jwt.exceptions.InvalidTokenError,
                 jwt.exceptions.InvalidSignatureError,
@@ -324,19 +372,3 @@ class Auth:
 
         return False
 
-    def get_user_id(self, token):
-        try:
-            decoded_token = jwt.decode(token,
-                                       get_certificate_key(client_id=self.client_id, cert='public'),
-                                       options={'verify_exp': False},
-                                       issuer=ISSUER,
-                                       algorithms=['RS256'])
-            return int(decoded_token.get('person_id', decoded_token.get('id', None)))
-
-        except (jwt.exceptions.InvalidTokenError,
-                jwt.exceptions.InvalidSignatureError,
-                jwt.exceptions.InvalidIssuerError,
-                jwt.exceptions.ExpiredSignatureError):
-            app.logger.exception('Could not get user id from token')
-
-        return False

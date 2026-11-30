@@ -9,6 +9,7 @@ from settings import (
     ISSUER,
     CLIENT_BASE_URL,
     CLIENT_ID,
+    ALLOWED_STATE_REQUEST_KEYS,
     SERVER_BASE_URL,
     SERVER_PROXY_SIGNING,
     SERVER_PROXY_AUTH,
@@ -29,13 +30,12 @@ from io import BytesIO
 from lungo import get_lungo_person, get_lungo_avatar
 import logging
 from oidc import OIDC
-import time
 
 from pathlib import Path
+import hmac
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.backends import default_backend
 import base64
-
 app = Flask(__name__)
 app.logger.setLevel(logging.DEBUG)
 
@@ -157,44 +157,49 @@ def oidc_proxy_chain():
     Just check, build a state parameter then redirect; proxy chain
     :return:
     """
+    try:
+        # Parse input
+        client_id = request.args.get('client_id', None)
+        redirect_uri = request.args.get('redirect_uri', None)
+        response_type = request.args.get('response_type', None)
+        scope = request.args.get('scope', None)
+        shebang = int(request.args.get('shebang', 0))
 
-    # Parse input
-    client_id = request.args.get('client_id', None)
-    redirect_uri = request.args.get('redirect_uri', None)
-    response_type = request.args.get('response_type', None)
-    scope = request.args.get('scope', None)
-    shebang = request.args.get('shebang', 0)
-    client_state = request.args.get('state', None)
+        if None in [client_id, redirect_uri, response_type]:
+            return process_error('invalid_request', redirect_uri=redirect_uri, shebang=shebang)
+        # Instantiate auth
+        _auth = Auth(client_id)
+        if _auth._get_client() is None or len(_auth._get_client()) == 0:
+            return process_error('invalid_request')
 
-    if None in [client_id, redirect_uri, response_type]:
-        return process_error('invalid_request', redirect_uri=redirect_uri, shebang=shebang)
+        # First verify redirect_uri
+        if not _auth.verify_redirect_uri(redirect_uri):
+            return process_error('invalid_request')
 
-    # Instantiate auth
-    _auth = Auth(client_id)
+        if scope is None or _auth.verify_scope(scope) is False:
+            return process_error('invalid_scope', redirect_uri=redirect_uri, shebang=shebang)
+        print("#######################WWW")
+        if not _auth.verify_response_type(response_type):
+            return process_error('invalid_request', redirect_uri=redirect_uri, shebang=shebang)
 
-    if len(_auth._get_client()) == 0:
-        return process_error('invalid_request')
 
-    # First verify redirect_uri
-    if not _auth.verify_redirect_uri(redirect_uri):
-        return process_error('invalid_request')
+        _state = generate_state({
+            k: request.args.get(k)
+            for k in ALLOWED_STATE_REQUEST_KEYS
+            if k in request.args
+        })
+        # NIF OIDC params
+        params = {'client_id': CLIENT_ID,
+                  'redirect_uri': '{}/{}'.format(SERVER_BASE_URL, SERVER_PROXY_SIGNING),
+                  'state': _state,
+                  'response_type': 'code',
+                  'scope': 'openid roles web-origins'}
 
-    if scope is None or _auth.verify_scope(scope) is False:
-        return process_error('invalid_scope', redirect_uri=redirect_uri, shebang=shebang)
+        return redirect(process_redirect_uri(OIDC_AUTH_URL, params), code=302)
+    except Exception as e:
+        app.logger.exception('Could not process OIDC proxy chain')
 
-    if not _auth.verify_response_type(response_type):
-        return process_error('invalid_request', redirect_uri=redirect_uri, shebang=shebang)
-
-    _state = generate_state(request.args)
-
-    # NIF OIDC params
-    params = {'client_id': CLIENT_ID,
-              'redirect_uri': '{}/{}'.format(SERVER_BASE_URL, SERVER_PROXY_SIGNING),
-              'state': _state,
-              'response_type': 'code',
-              'scope': 'openid roles web-origins'}
-
-    return redirect(process_redirect_uri(OIDC_AUTH_URL, params), code=302)
+    return process_error('server_error', redirect_uri=redirect_uri, shebang=shebang)
 
 
 @app.route('/{}'.format(SERVER_PROXY_SIGNING), methods=['GET'])
@@ -207,6 +212,7 @@ def oidc_ret():
         client_state = args.get('state', None)
 
         _auth = Auth(client_id=args.get('client_id', None))
+
         decoded_state = decode_state(state=state)
         oidc = OIDC()
 
@@ -234,7 +240,7 @@ def oidc_ret():
                                              redirect_uri=args.get('redirect_uri', None),
                                              shebang=args.get('shebang', False))
 
-                    _auth.get_melwin_id(person_id)
+                    _auth._get_melwin_id(person_id)
 
                     token = _auth.generate_access_token(state=decoded_state.get('state', None))
 
@@ -338,20 +344,23 @@ def introspection():
 
     if client_id is not None:
 
-        _auth = Auth(client_id)
+        try:
+            _auth = Auth(client_id)
 
-        if token is not None and _auth.verify_client_secret(client_secret):
-            if _auth.verify_token(token) is True:
-                _auth.decoded_token['active'] = True
-                return jsonify(_auth.decoded_token), 200
+            if token is not None and _auth.verify_client_secret(client_secret):
+                if _auth.verify_token(token) is True:
+                    _auth.decoded_token['active'] = True
+                    return jsonify(_auth.decoded_token), 200
 
-        return json.dumps({
-            'error': 'access_denied'
-        }), 401
-
+            return json.dumps({
+                'error': 'access_denied'
+            }), 401
+        except Exception as e:
+            app.logger.exception('Could not introspect token')
     return json.dumps({
         'error': 'unsupported_response_type'
     }), 401
+
 
 ##### Legacy token endpoint and user info endpoint for compatibility with older clients #####
 @app.route('/confluence/token', methods=['POST'])
@@ -381,7 +390,7 @@ def confluence_token():
                 new_entries = {
                     "access_token": access_token,
                     "token_type": "Bearer",
-                    "expires_in": JWT_INTITAL, #_auth.decoded_token.get('exp'),
+                    "expires_in": JWT_INTITAL,  # _auth.decoded_token.get('exp'),
                     "refresh_token": refresh_token,
                     "id_token": id_token,
                     "scope": scope,
@@ -438,6 +447,7 @@ def confluence_user():
         'error': 'access_denied'
     }), 401
 
+
 @app.route('/token', methods=['POST'])
 def token():
     token = request.form.get('code', None)
@@ -447,11 +457,23 @@ def token():
     client_secret = request.form.get('client_secret', None)
     scope = request.form.get('scope', 'read')
 
+    if None in [client_id, redirect_uri, token, client_secret]:
+        return process_error('invalid_request', redirect_uri=redirect_uri)
+
     if grant_type == 'authorization_code':
 
         _auth = Auth(client_id)
 
-        if token is not None and _auth.verify_client_secret(client_secret):
+        if _auth._get_client() is None or len(_auth._get_client()) == 0:
+            return process_error('invalid_request')
+
+        if not _auth.verify_redirect_uri(redirect_uri):
+            return process_error('invalid_request')
+
+        if scope is None or _auth.verify_scope(scope) is False:
+            return process_error('invalid_scope', redirect_uri=redirect_uri)
+
+        if token is not None and _auth.verify_client_secret(client_secret) is True:
             if _auth.verify_token(token) is True:
                 _auth.person_id = _auth.decoded_token.get('person_id')
                 _auth.client_id = _auth.decoded_token.get('client_id')
@@ -618,6 +640,7 @@ def get_avatar():
     except Exception as e:
         abort(500, description="Failed to process image data")
 
+
 @app.route('/error', methods=['GET'])
 def error():
     client_id = request.args.get('client_id')
@@ -652,7 +675,7 @@ def help():
 
     _auth = Auth(client_id)
 
-    if len(_auth._get_client()) == 0:
+    if _auth._get_client() is None or len(_auth._get_client()) == 0:
         return process_error('invalid_request')
 
     # First verify redirect_uri
