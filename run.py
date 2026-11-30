@@ -554,9 +554,9 @@ def logout():
 
     if client_id is not None:
         _auth = Auth(client_id)
-        if _auth.verify_redirect_uri(redirect_url):
+        if redirect_url is not None and _auth.verify_redirect_uri(redirect_url):
             redirect_uri = redirect_url
-        elif _auth.verify_redirect_uri(redirect_uri) is True:
+        elif redirect_uri is not None and _auth.verify_redirect_uri(redirect_uri) is True:
             redirect_uri = redirect_uri
         else:
             return jsonify({"error": "invalid_token"}), 401
