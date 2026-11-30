@@ -1,7 +1,7 @@
 import json
 import time
 import urllib.parse as urlparse
-from auth import Auth, generate_state, decode_state
+from auth import Auth, generate_state, decode_state, _get_client_id_from_token
 from flask import Flask, redirect, render_template, request, jsonify, send_file, abort
 from urllib.parse import urlencode
 from settings import (
@@ -455,7 +455,7 @@ def confluence_user():
         if _auth._get_client() is None or len(_auth._get_client()) == 0 or _auth._get_client() not in LEGACY_CLIENTS_ALLOWED:
             return process_error('invalid_request')
 
-        if not _auth.verify_token(token):
+        if not _auth.verify_token(token, audience=client_id):
             return jsonify({"error": "invalid_token"}), 401
 
         claims = _auth.decoded_token  # set by verify_token()
@@ -521,7 +521,7 @@ def token():
                     new_entries = {
                         "access_token": access_token,
                         "token_type": "Bearer",
-                        "expires_in": JWT_INTITAL,  # _auth.decoded_token.get('exp'),
+                        "expires_in": JWT_LIFE_SPAN,  # _auth.decoded_token.get('exp'),
                         "refresh_token": refresh_token,
                         "id_token": id_token,
                         "scope": scope,
@@ -548,19 +548,23 @@ def token():
 def logout():
     client_id = request.args.get('client_id', None)
     id_token = request.args.get('id_token_hint', None)
-
+    # Support legacy key
     redirect_uri = request.args.get('redirect_uri', None)
     redirect_url = request.args.get('redirect_url', None)
 
 
     if client_id is not None:
         _auth = Auth(client_id)
+
+        if _auth.verify_token(id_token, verify_jti=False, audience=client_id) is False:
+            return jsonify({"error": "invalid_token"}), 401
+
         if redirect_url is not None and _auth.verify_redirect_uri(redirect_url):
             redirect_uri = redirect_url
         elif redirect_uri is not None and _auth.verify_redirect_uri(redirect_uri) is True:
             redirect_uri = redirect_uri
         else:
-            return jsonify({"error": "invalid_token"}), 401
+            return jsonify({"error": "invalid_request"}), 401
 
         _state = generate_state({'client_id': client_id, 'redirect_url': redirect_uri})
         params = {
@@ -604,18 +608,12 @@ def userinfo():
     token = parts[1]
 
     # Verify client_id and the token
-    _auth = Auth(None)
-    client_id = _auth.get_client_id_from_token(token)
-
-    if not client_id:
-        return jsonify({"error": "invalid_token"}), 401
-
+    client_id = _get_client_id_from_token(token)
     _auth = Auth(client_id)
-
-    if not _auth.verify_token(token):
+    if _auth.verify_token(token, verify_jti=False, audience=client_id) is False:
         return jsonify({"error": "invalid_token"}), 401
 
-    claims = _auth.decoded_token  # set by verify_token()
+    claims = _auth.decoded_token
 
     # Make response from whitelist
     userinfo = {k: claims[k] for k in OIDC_USERINFO_CLAIMS if k in claims}
@@ -645,17 +643,13 @@ def get_avatar():
 
     token = parts[1]
     # Verify client_id and the token
-    _auth = Auth(None)
-    client_id = _auth.get_client_id_from_token(token)
-    if not client_id:
-        return jsonify({"error": "invalid_token"}), 401
-
+    client_id = _get_client_id_from_token(token)
     _auth = Auth(client_id)
-
-    if not _auth.verify_token(token):
+    if _auth.verify_token(token, verify_jti=False, audience=client_id) is False:
         return jsonify({"error": "invalid_token"}), 401
 
     claims = _auth.decoded_token
+
     userinfo = {k: claims[k] for k in OIDC_USERINFO_CLAIMS if k in claims}
 
     status, avatar = get_lungo_avatar(userinfo.get('person_id', None))

@@ -38,6 +38,24 @@ def _verify_client_id(client_id):
     return False
 
 
+def _get_client_id_from_token(token):
+    try:
+        # Cannot verify wo client id
+        claims = jwt.decode(token, options={"verify_signature": False}, algorithms=['RS256'])
+        if _verify_client_id(claims.get('client_id')):
+            return claims.get('client_id')
+
+    except (jwt.exceptions.InvalidTokenError,
+            jwt.exceptions.InvalidSignatureError,
+            jwt.exceptions.InvalidIssuerError,
+            jwt.exceptions.ExpiredSignatureError):
+        app.logger.exception('Could not get client id from token (JWT)')
+    except Exception as e:
+        app.logger.exception("Could not get client id from token")
+
+    return None
+
+
 def generate_state(payload, expiry=JWT_LIFE_SPAN):
     """
     :return:
@@ -321,10 +339,11 @@ class Auth:
 
         return id_token
 
-    def verify_token(self, token, verify_jti=True):
+    def verify_token(self, token, verify_jti=True, audience=None):
         try:
             self.decoded_token = jwt.decode(token,
                                             get_certificate_key(client_id=self.client_id, cert='public'),
+                                            audience=audience,
                                             issuer=ISSUER,
                                             algorithms=['RS256'])
             if verify_jti is False:
@@ -342,19 +361,7 @@ class Auth:
         return False
 
     def get_client_id_from_token(self, token):
-        try:
-            # Cannot verify wo client id
-            claims = jwt.decode(token, options={"verify_signature": False}, algorithms=['RS256'])
-
-            return claims.get('client_id')
-
-        except (jwt.exceptions.InvalidTokenError,
-                jwt.exceptions.InvalidSignatureError,
-                jwt.exceptions.InvalidIssuerError,
-                jwt.exceptions.ExpiredSignatureError):
-            app.logger.exception('Could not get id from token')
-
-        return None
+        return _get_client_id_from_token(token)
 
     def refresh_token(self, token):
 
@@ -374,4 +381,3 @@ class Auth:
             app.logger.exception('Could not refresh token')
 
         return False
-
