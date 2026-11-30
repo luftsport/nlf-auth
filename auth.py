@@ -348,15 +348,15 @@ class Auth:
     def verify_token(self, token, token_type, verify_jti=True, audience=None):
         try:
             if token_type not in list(JWT_TYP_HEADERS.keys()):
-                raise jwt.exceptions.TokenInvalidError("Unsupported JWT header key.")
+                raise jwt.exceptions.InvalidTokenError("Unsupported JWT header key.")
 
             try:
                 header = jwt.get_unverified_header(token)
             except jwt.InvalidTokenError as e:
-                raise jwt.exceptions.TokenInvalidError("Malformed JWT header.") from e
+                raise jwt.exceptions.InvalidTokenError("Malformed JWT header.") from e
 
             if header.get("typ") != JWT_TYP_HEADERS[token_type]:
-                raise jwt.exceptions.TokenInvalidError(
+                raise jwt.exceptions.InvalidTokenError(
                     f"Invalid token type: expected '{token_type}', got '{header.get('typ')}'."
                 )
 
