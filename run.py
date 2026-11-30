@@ -38,11 +38,14 @@ import hmac
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.backends import default_backend
 import base64
+
 app = Flask(__name__)
 app.logger.setLevel(logging.DEBUG)
 
 from jti import init_db
+
 init_db()
+
 
 def _b64url_uint(val: int) -> str:
     """Convert integer to base64url without padding (for RSA n/e)."""
@@ -186,7 +189,6 @@ def oidc_proxy_chain():
         if not _auth.verify_response_type(response_type):
             return process_error('invalid_request', redirect_uri=redirect_uri, shebang=shebang)
 
-
         _state = generate_state({
             k: request.args.get(k)
             for k in ALLOWED_STATE_REQUEST_KEYS
@@ -294,24 +296,22 @@ def wrong_method():
 
 @app.route('/revoke', methods=['POST'])
 def revoke():
-    abort(404)
-    token = request.get_json(force=True).get('access_token', None)
+    tokens = []
+    tokens.append(request.get_json(force=True).get('access_token', None))
+    tokens.append(request.get_json(force=True).get('id_token', None))
+    tokens.append(request.get_json(force=True).get('refresh:token', None))
     client_id = request.get_json(force=True).get('client_id', None)
-
+    client_secret = request.get_json(force=True).get('client_secret', None)
     _auth = Auth(client_id)
+    for token in tokens:
+        if token is not None:
+            if _auth.verify_token(token, verify_jti=True) is True:
+                if _auth.verify_client_secret(client_secret) is True:
+                    return '', 200
 
-    new_token = _auth.refresh(token)
-
-    if new_token is False:
-        return json.dumps({
-            "error": "invalid_token"
-        }), 401
-    else:
-        return json.dumps({
-            'access_token': new_token,
-            'token_type': 'JWT',
-            'expires_in': JWT_LIFE_SPAN
-        }), 200
+    return json.dumps({
+        'error': 'access_denied'
+    }), 401
 
 
 @app.route('/verify', methods=['POST'])
@@ -322,7 +322,7 @@ def verify():
     _auth = Auth(client_id)
 
     if token is not None:
-        if _auth.verify_token(token) is True:
+        if _auth.verify_token(token, verify_jti=False) is True:
             return json.dumps({
                 'access_token': token
             }), 200
@@ -350,7 +350,7 @@ def introspection():
             _auth = Auth(client_id)
 
             if token is not None and _auth.verify_client_secret(client_secret):
-                if _auth.verify_token(token) is True:
+                if _auth.verify_token(token, verify_jti=False) is True:
                     _auth.decoded_token['active'] = True
                     return jsonify(_auth.decoded_token), 200
 
@@ -382,7 +382,7 @@ def confluence_token():
 
             _auth = Auth(client_id)
 
-            if _auth._get_client() is None or len(_auth._get_client()) == 0 or  _auth._get_client() not in LEGACY_CLIENTS_ALLOWED:
+            if _auth._get_client() is None or len(_auth._get_client()) == 0 or _auth._get_client() not in LEGACY_CLIENTS_ALLOWED:
                 return process_error('invalid_request')
 
             if not _auth.verify_redirect_uri(redirect_uri):
@@ -508,6 +508,7 @@ def token():
                 if scope is None or _auth.verify_scope(scope) is False:
                     return process_error('invalid_scope', redirect_uri=redirect_uri)
                 token = request.form.get('code', None)
+
             elif grant_type == 'refresh_token':
                 token = request.form.get('refresh_token')
 
@@ -565,7 +566,6 @@ def logout():
     # Support legacy key
     redirect_uri = request.args.get('redirect_uri', None)
     redirect_url = request.args.get('redirect_url', None)
-
 
     if client_id is not None:
         _auth = Auth(client_id)
