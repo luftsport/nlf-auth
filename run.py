@@ -296,18 +296,16 @@ def wrong_method():
 
 @app.route('/revoke', methods=['POST'])
 def revoke():
-    tokens = []
-    tokens.append(request.get_json(force=True).get('access_token', None))
-    tokens.append(request.get_json(force=True).get('id_token', None))
-    tokens.append(request.get_json(force=True).get('refresh:token', None))
+    token_hint = request.get_json(force=True).get('token_type_hint', 'access_token')
+    token = request.get_json(force=True).get(token_hint, None)
     client_id = request.get_json(force=True).get('client_id', None)
     client_secret = request.get_json(force=True).get('client_secret', None)
+
     _auth = Auth(client_id)
-    for token in tokens:
-        if token is not None:
-            if _auth.verify_token(token, verify_jti=True) is True:
-                if _auth.verify_client_secret(client_secret) is True:
-                    return '', 200
+    if token is not None:
+        if _auth.verify_token(token, verify_jti=True) is True:
+            if _auth.verify_client_secret(client_secret) is True:
+                return '', 200
 
     return json.dumps({
         'error': 'access_denied'
