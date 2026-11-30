@@ -296,14 +296,14 @@ def wrong_method():
 
 @app.route('/revoke', methods=['POST'])
 def revoke():
-    token_hint = request.get_json(force=True).get('token_type_hint', 'access_token')
-    token = request.get_json(force=True).get(token_hint, None)
-    client_id = request.get_json(force=True).get('client_id', None)
-    client_secret = request.get_json(force=True).get('client_secret', None)
+    token_hint = request.form.get('token_type_hint', 'access_token')
+    token = request.form.get('token', None)
+    client_id = request.form.get('client_id', None)
+    client_secret = request.form.get('client_secret', None)
 
     _auth = Auth(client_id)
     if token is not None:
-        if _auth.verify_token(token, verify_jti=True) is True:
+        if _auth.verify_token(token, verify_jti=True, audience=client_id if token_hint == "id_token" else None) is True:
             if _auth.verify_client_secret(client_secret) is True:
                 return '', 200
 
