@@ -513,8 +513,8 @@ def token():
                     _auth.melwin_id = _auth.decoded_token.get('melwin_id', 0)
 
                     access_token = _auth.generate_access_token(expiry=JWT_INTITAL)
-                    refresh_token = _auth.generate_refresh_token(expiry=JWT_INTITAL)
-                    id_token = _auth.generate_id_token(expiry=JWT_INTITAL)
+                    refresh_token = _auth.generate_refresh_token(expiry=JWT_LIFE_SPAN)
+                    id_token = _auth.generate_id_token(expiry=JWT_LIFE_SPAN)
                     state = _auth.decoded_token.get('state', None)
 
                     new_entries = {
@@ -551,11 +551,11 @@ def logout():
     redirect_uri = request.args.get('redirect_uri', None)
     redirect_url = request.args.get('redirect_url', None)
 
-    _state = generate_state({'client_id': client_id, 'redirect_url': redirect_uri or redirect_url})
-
     if client_id is not None:
         _auth = Auth(client_id)
+
         if _auth.verify_token(id_token, verify_jti=False) is True:
+            _state = generate_state({'client_id': client_id, 'redirect_url': redirect_uri or redirect_url})
             params = {
                 'post_logout_redirect_uri': '{}/logged/out/{}'.format(SERVER_BASE_URL, _state),
                 'id_token_hint': id_token
