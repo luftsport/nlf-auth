@@ -532,10 +532,13 @@ def token():
                         "expires_in": JWT_LIFE_SPAN,  # _auth.decoded_token.get('exp'),
                         "refresh_token": refresh_token,
                         "id_token": id_token,
-                        "scope": scope,
+                        "scope": "read",
                         "person_id": _auth.decoded_token.get('person_id'),
                         "melwin_id": _auth.decoded_token.get('melwin_id', None)
                     }
+
+                    if grant_type == 'authorization_code':
+                        new_entries['scope'] = scope
 
                     if state is not None:
                         new_entries['state'] = state
