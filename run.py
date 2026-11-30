@@ -551,11 +551,18 @@ def logout():
     redirect_uri = request.args.get('redirect_uri', None)
     redirect_url = request.args.get('redirect_url', None)
 
+
     if client_id is not None:
         _auth = Auth(client_id)
+        if _auth.verify_redirect_uri(redirect_url):
+            redirect_uri = redirect_url
+        elif _auth.verify_redirect_uri(redirect_uri) is True:
+            redirect_uri = redirect_uri
+        else:
+            return jsonify({"error": "invalid_token"}), 401
 
         if _auth.verify_token(id_token, verify_jti=False) is True:
-            _state = generate_state({'client_id': client_id, 'redirect_url': redirect_uri or redirect_url})
+            _state = generate_state({'client_id': client_id, 'redirect_url': redirect_uri})
             params = {
                 'post_logout_redirect_uri': '{}/logged/out/{}'.format(SERVER_BASE_URL, _state),
                 'id_token_hint': id_token
