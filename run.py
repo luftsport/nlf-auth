@@ -381,7 +381,7 @@ def confluence_token():
 
             _auth = Auth(client_id)
 
-            if _auth._get_client() is None or len(_auth._get_client()) == 0 or _auth._get_client() not in LEGACY_CLIENTS_ALLOWED:
+            if _auth._get_client() is None or len(_auth._get_client()) == 0 or client_id not in LEGACY_CLIENTS_ALLOWED:
                 return process_error('invalid_request')
 
             if not _auth.verify_redirect_uri(redirect_uri):
@@ -448,7 +448,7 @@ def confluence_user():
 
         _auth = Auth(client_id)
 
-        if _auth._get_client() is None or len(_auth._get_client()) == 0 or _auth._get_client() not in LEGACY_CLIENTS_ALLOWED:
+        if _auth._get_client() is None or len(_auth._get_client()) == 0 or client_id not in LEGACY_CLIENTS_ALLOWED:
             return process_error('invalid_request')
 
         if not _auth.verify_token(token, token_type='id_token', audience=client_id):
