@@ -514,7 +514,7 @@ def token():
                 token = request.form.get('refresh_token')
 
             if token is not None and _auth.verify_client_secret(client_secret) is True:
-                if _auth.verify_token(token, token_type='access_token' if grant_type == 'authorization_code' else 'refresh_token') is True:
+                if _auth.verify_token(token, token_type='code' if grant_type == 'authorization_code' else 'refresh_token') is True:
                     _auth.person_id = _auth.decoded_token.get('person_id')
                     _auth.client_id = _auth.decoded_token.get('client_id')
                     _auth.melwin_id = _auth.decoded_token.get('melwin_id', 0)
