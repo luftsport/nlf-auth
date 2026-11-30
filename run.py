@@ -178,7 +178,7 @@ def oidc_proxy_chain():
 
         if scope is None or _auth.verify_scope(scope) is False:
             return process_error('invalid_scope', redirect_uri=redirect_uri, shebang=shebang)
-        print("#######################WWW")
+
         if not _auth.verify_response_type(response_type):
             return process_error('invalid_request', redirect_uri=redirect_uri, shebang=shebang)
 
