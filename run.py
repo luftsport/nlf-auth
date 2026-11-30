@@ -484,15 +484,12 @@ def confluence_user():
 @app.route('/token', methods=['POST'])
 def token():
     try:
-
         client_id = request.form.get('client_id', None)
-        redirect_uri = request.form.get('redirect_uri', None)
         grant_type = request.form.get('grant_type', None)
         client_secret = request.form.get('client_secret', None)
-        scope = request.form.get('scope', 'read')
 
-        if None in [client_id, redirect_uri, client_secret]:
-            return process_error('invalid_request', redirect_uri=redirect_uri)
+        if None in [grant_type, client_id, client_secret]:
+            return process_error('invalid_request')
 
         if grant_type == 'authorization_code' or grant_type == 'refresh_token':
 
@@ -501,19 +498,24 @@ def token():
             if _auth._get_client() is None or len(_auth._get_client()) == 0:
                 return process_error('invalid_request')
 
-            if not _auth.verify_redirect_uri(redirect_uri):
-                return process_error('invalid_request')
-
-            if scope is None or _auth.verify_scope(scope) is False:
-                return process_error('invalid_scope', redirect_uri=redirect_uri)
-
             if grant_type == 'authorization_code':
+                redirect_uri = request.form.get('redirect_uri', None)
+                scope = request.form.get('scope', 'read')
+
+                if not _auth.verify_redirect_uri(redirect_uri):
+                    return process_error('invalid_request')
+
+                if scope is None or _auth.verify_scope(scope) is False:
+                    return process_error('invalid_scope', redirect_uri=redirect_uri)
                 token = request.form.get('code', None)
             elif grant_type == 'refresh_token':
                 token = request.form.get('refresh_token')
 
             if token is not None and _auth.verify_client_secret(client_secret) is True:
                 if _auth.verify_token(token) is True:
+                    _auth.person_id = _auth.decoded_token.get('person_id', _auth.decoded_token.get('sub'))
+                    _auth.client_id = _auth.decoded_token.get('client_id')
+                    _auth.melwin_id = _auth.decoded_token.get('melwin_id', 0)
 
                     if grant_type == 'authorization_code':
                         access_token = _auth.generate_access_token(expiry=JWT_INTITAL)

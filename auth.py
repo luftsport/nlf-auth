@@ -279,6 +279,7 @@ class Auth:
         """
         payload = {
             "iss": ISSUER,
+            "sub": self.person_id,
             "exp": int(time.time()) + expiry,
             "iat": int(time.time()),
             "client_id": self.client_id,
