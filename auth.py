@@ -321,12 +321,14 @@ class Auth:
 
         return id_token
 
-    def verify_token(self, token):
+    def verify_token(self, token, verify_jti=True):
         try:
             self.decoded_token = jwt.decode(token,
                                             get_certificate_key(client_id=self.client_id, cert='public'),
                                             issuer=ISSUER,
                                             algorithms=['RS256'])
+            if verify_jti is False:
+                return True
             if redeem_jti(self.decoded_token.get('jti')) is True:
                 return True
 

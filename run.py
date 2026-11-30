@@ -555,11 +555,12 @@ def logout():
 
     if client_id is not None:
         _auth = Auth(client_id)
-        params = {
-            'post_logout_redirect_uri': '{}/logged/out/{}'.format(SERVER_BASE_URL, _state),
-            'id_token_hint': id_token
-        }
-        return redirect(process_redirect_uri(OIDC_LOGOUT_URL, params), code=302)
+        if _auth.verify_token(id_token, verify_jti=False) is True:
+            params = {
+                'post_logout_redirect_uri': '{}/logged/out/{}'.format(SERVER_BASE_URL, _state),
+                'id_token_hint': id_token
+            }
+            return redirect(process_redirect_uri(OIDC_LOGOUT_URL, params), code=302)
 
     return process_error('server_error',
                          redirect_uri=redirect_uri,
