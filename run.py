@@ -266,9 +266,7 @@ def oidc_ret():
     except Exception as e:
         app.logger.exception('Could not authenticate, state is: {}'.format(state))
 
-    return process_error('server_error',
-                         redirect_uri=state.get('redirect_uri', None),
-                         shebang=state.get('shebang', False))
+    return process_error('server_error')
 
 
 @app.route('/', defaults={'path': ''})
@@ -585,9 +583,7 @@ def logout():
         }
         return redirect(process_redirect_uri(OIDC_LOGOUT_URL, params), code=302)
 
-    return process_error('server_error',
-                         redirect_uri=redirect_uri,
-                         shebang=request.args.get('shebang', False))
+    return process_error('server_error')
 
 
 @app.route('/logged/out/<string:_state>', methods=['GET'])
@@ -601,9 +597,7 @@ def logged_out(_state):
         if _auth.verify_redirect_uri(return_uri) is True:
             return redirect(return_uri, code=302)
 
-    return process_error('server_error',
-                         redirect_uri=return_uri,
-                         shebang=args.get('shebang', False))
+    return process_error('server_error')
 
 
 @app.route('/user', methods=['POST', 'GET'])
