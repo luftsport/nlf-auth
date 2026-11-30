@@ -279,10 +279,11 @@ class Auth:
         """
         payload = {
             "iss": ISSUER,
-            "sub": self.person_id,
+            "sub": str(self.person_id),
             "exp": int(time.time()) + expiry,
             "iat": int(time.time()),
             "client_id": self.client_id,
+            "person_id": self.person_id,
             "jti": create_jti(expiry)
         }
         refresh_token = jwt.encode(payload,

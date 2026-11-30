@@ -513,7 +513,7 @@ def token():
 
             if token is not None and _auth.verify_client_secret(client_secret) is True:
                 if _auth.verify_token(token) is True:
-                    _auth.person_id = _auth.decoded_token.get('person_id', _auth.decoded_token.get('sub'))
+                    _auth.person_id = _auth.decoded_token.get('person_id')
                     _auth.client_id = _auth.decoded_token.get('client_id')
                     _auth.melwin_id = _auth.decoded_token.get('melwin_id', 0)
 
