@@ -194,7 +194,7 @@ def oidc_proxy_chain():
             k: request.args.get(k)
             for k in ALLOWED_STATE_REQUEST_KEYS
             if k in request.args
-        })
+        }, JWT_INTITAL * 3)
         # NIF OIDC params
         params = {'client_id': CLIENT_ID,
                   'redirect_uri': '{}/{}'.format(SERVER_BASE_URL, SERVER_PROXY_SIGNING),
@@ -417,9 +417,6 @@ def confluence_token():
                         new_entries['state'] = state
 
                     return jsonify(new_entries), 200
-                    # if 'nlf.discourse.group' in redirect_uri:
-                    #    redirect_uri = redirect_uri.split('/callback')[0]
-                    # return redirect(process_redirect_uri(redirect_uri, new_entries, False), code=301)
 
             return json.dumps({
                 'error': 'access_denied'

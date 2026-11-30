@@ -66,7 +66,7 @@ def generate_state(payload, expiry=JWT_LIFE_SPAN):
     data['exp'] = int(time.time()) + expiry
     data['iat'] = int(time.time())
     # data['aud'] = data.get('client_id', '')
-    data['jti'] = create_jti()
+    data['jti'] = create_jti(expires_in=expiry)
     state = jwt.encode(data, key=get_certificate_key(data.get('client_id', '')), algorithm='RS256')
 
     return state
