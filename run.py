@@ -11,6 +11,7 @@ from settings import (
     CLIENT_BASE_URL,
     CLIENT_ID,
     ALLOWED_STATE_REQUEST_KEYS,
+    JWT_TYP_HEADERS,
     LEGACY_CLIENTS_ALLOWED,
     SERVER_BASE_URL,
     SERVER_PROXY_SIGNING,
@@ -205,7 +206,7 @@ def oidc_proxy_chain():
     except Exception as e:
         app.logger.exception('Could not process OIDC proxy chain')
 
-    return process_error('server_error', redirect_uri=redirect_uri, shebang=shebang)
+    return process_error('server_error')
 
 
 @app.route('/{}'.format(SERVER_PROXY_SIGNING), methods=['GET'])
@@ -245,7 +246,7 @@ def oidc_ret():
 
                     _auth._get_melwin_id(person_id)
 
-                    token = _auth.generate_access_token(state=decoded_state.get('state', None))
+                    token = _auth.generate_access_token(state=decoded_state.get('state', None), token_type='code')
 
                     # User successfully authenticated! 'state':
                     new_entries = {
@@ -296,14 +297,14 @@ def wrong_method():
 
 @app.route('/revoke', methods=['POST'])
 def revoke():
-    token_hint = request.form.get('token_type_hint', 'access_token')
+    token_hint = request.form.get('token_type_hint', None)
     token = request.form.get('token', None)
     client_id = request.form.get('client_id', None)
     client_secret = request.form.get('client_secret', None)
 
     _auth = Auth(client_id)
     if token is not None:
-        if _auth.verify_token(token, verify_jti=True, audience=client_id if token_hint == "id_token" else None) is True:
+        if _auth.verify_token(token, token_type=token_hint, verify_jti=True, audience=client_id if token_hint == "id_token" else None) is True:
             if _auth.verify_client_secret(client_secret) is True:
                 return '', 200
 
@@ -314,13 +315,14 @@ def revoke():
 
 @app.route('/verify', methods=['POST'])
 def verify():
+    token_hint = request.form.get('token_type_hint', None)
     token = request.get_json(force=True).get('access_token', None)
     client_id = request.get_json(force=True).get('client_id', None)
 
     _auth = Auth(client_id)
 
     if token is not None:
-        if _auth.verify_token(token, verify_jti=False) is True:
+        if _auth.verify_token(token, token_type=token_hint, verify_jti=False) is True:
             return json.dumps({
                 'access_token': token
             }), 200
@@ -338,6 +340,7 @@ def introspection():
     "application/x-www-form-urlencoded
     :return:
     """
+    token_hint = request.form.get('token_type_hint', 'access_token')
     token = request.form.get('access_token', None)
     client_id = request.form.get('client_id', None)
     client_secret = request.form.get('client_secret', None)
@@ -348,7 +351,7 @@ def introspection():
             _auth = Auth(client_id)
 
             if token is not None and _auth.verify_client_secret(client_secret):
-                if _auth.verify_token(token, verify_jti=False) is True:
+                if _auth.verify_token(token, token_type=token_hint, verify_jti=False) is True:
                     _auth.decoded_token['active'] = True
                     return jsonify(_auth.decoded_token), 200
 
@@ -390,12 +393,12 @@ def confluence_token():
                 return process_error('invalid_scope', redirect_uri=redirect_uri)
 
             if token is not None and _auth.verify_client_secret(client_secret) is True:
-                if _auth.verify_token(token) is True:
+                if _auth.verify_token(token, token_type='code') is True:
                     _auth.person_id = _auth.decoded_token.get('person_id')
                     _auth.client_id = _auth.decoded_token.get('client_id')
                     _auth.melwin_id = _auth.decoded_token.get('melwin_id', 0)
 
-                    access_token = _auth.generate_access_token(expiry=JWT_LIFE_SPAN)
+                    access_token = _auth.generate_access_token(expiry=JWT_LIFE_SPAN, token_type='access_token')
                     refresh_token = _auth.generate_refresh_token(expiry=JWT_LIFE_SPAN)
                     id_token = _auth.generate_id_token(expiry=JWT_LIFE_SPAN)
                     state = _auth.decoded_token.get('state', None)
@@ -453,7 +456,7 @@ def confluence_user():
         if _auth._get_client() is None or len(_auth._get_client()) == 0 or _auth._get_client() not in LEGACY_CLIENTS_ALLOWED:
             return process_error('invalid_request')
 
-        if not _auth.verify_token(token, audience=client_id):
+        if not _auth.verify_token(token, token_type='id_token', audience=client_id):
             return jsonify({"error": "invalid_token"}), 401
 
         claims = _auth.decoded_token  # set by verify_token()
@@ -511,15 +514,15 @@ def token():
                 token = request.form.get('refresh_token')
 
             if token is not None and _auth.verify_client_secret(client_secret) is True:
-                if _auth.verify_token(token) is True:
+                if _auth.verify_token(token, token_type='access_token' if grant_type == 'authorization_code' else 'refresh_token') is True:
                     _auth.person_id = _auth.decoded_token.get('person_id')
                     _auth.client_id = _auth.decoded_token.get('client_id')
                     _auth.melwin_id = _auth.decoded_token.get('melwin_id', 0)
 
                     if grant_type == 'authorization_code':
-                        access_token = _auth.generate_access_token(expiry=JWT_INTITAL)
+                        access_token = _auth.generate_access_token(expiry=JWT_INTITAL, token_type='access_token')
                     elif grant_type == 'refresh_token':
-                        access_token = _auth.generate_access_token(expiry=JWT_LIFE_SPAN)
+                        access_token = _auth.generate_access_token(expiry=JWT_LIFE_SPAN, token_type='access_token')
 
                     refresh_token = _auth.generate_refresh_token(expiry=JWT_LIFE_SPAN)
                     id_token = _auth.generate_id_token(expiry=JWT_LIFE_SPAN)
@@ -568,7 +571,7 @@ def logout():
     if client_id is not None:
         _auth = Auth(client_id)
 
-        if _auth.verify_token(id_token, verify_jti=False, audience=client_id) is False:
+        if _auth.verify_token(id_token, token_type='id_token', verify_jti=False, audience=client_id) is False:
             return jsonify({"error": "invalid_token"}), 401
 
         if redirect_url is not None and _auth.verify_redirect_uri(redirect_url):
@@ -622,7 +625,7 @@ def userinfo():
     # Verify client_id and the token
     client_id = _get_client_id_from_token(token)
     _auth = Auth(client_id)
-    if _auth.verify_token(token, verify_jti=False, audience=client_id) is False:
+    if _auth.verify_token(token, token_type='id_token', verify_jti=False, audience=client_id) is False:
         return jsonify({"error": "invalid_token"}), 401
 
     claims = _auth.decoded_token
@@ -657,7 +660,7 @@ def get_avatar():
     # Verify client_id and the token
     client_id = _get_client_id_from_token(token)
     _auth = Auth(client_id)
-    if _auth.verify_token(token, verify_jti=False, audience=client_id) is False:
+    if _auth.verify_token(token, token_type='id_token', verify_jti=False, audience=client_id) is False:
         return jsonify({"error": "invalid_token"}), 401
 
     claims = _auth.decoded_token

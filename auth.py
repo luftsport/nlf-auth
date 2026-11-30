@@ -8,7 +8,8 @@ from settings import (
     PUBLIC,
     DO_NOT_VERIFY_ACTIVITY_FOR_PERSONS,
     DO_NOT_VERIFY_ORGS_FOR_PERSONS,
-    ALLOWED_STATE_REQUEST_KEYS
+    ALLOWED_STATE_REQUEST_KEYS,
+    JWT_TYP_HEADERS
 )
 import lungo
 from flask import current_app as app
@@ -228,7 +229,7 @@ class Auth:
         oidc = OIDC()
         return oidc.get_nif_api_person(self.person_id)
 
-    def generate_access_token(self, expiry=JWT_LIFE_SPAN, state=None):
+    def generate_access_token(self, expiry=JWT_LIFE_SPAN, state=None, token_type='code'):
         """
         “exp” (Expiration Time) Claim
         “nbf” (Not Before Time) Claim
@@ -269,7 +270,8 @@ class Auth:
 
         access_token = jwt.encode(payload,
                                   get_certificate_key(client_id=self.client_id, cert='private'),
-                                  algorithm='RS256')
+                                  algorithm='RS256',
+                                  headers={"typ": JWT_TYP_HEADERS['code'] if token_type == 'code' else JWT_TYP_HEADERS['access_token']})
 
         return access_token
 
@@ -288,7 +290,8 @@ class Auth:
         }
         refresh_token = jwt.encode(payload,
                                    get_certificate_key(client_id=self.client_id, cert='private'),
-                                   algorithm='RS256')
+                                   algorithm='RS256',
+                                   headers={"typ": JWT_TYP_HEADERS['refresh_token']})
 
         return refresh_token
 
@@ -337,12 +340,26 @@ class Auth:
 
         id_token = jwt.encode(payload,
                               get_certificate_key(client_id=self.client_id, cert='private'),
-                              algorithm='RS256')
+                              algorithm='RS256',
+                              headers={"typ": JWT_TYP_HEADERS['id_token']})
 
         return id_token
 
-    def verify_token(self, token, verify_jti=True, audience=None):
+    def verify_token(self, token, token_type, verify_jti=True, audience=None):
         try:
+            if token_type not in list(JWT_TYP_HEADERS.keys()):
+                raise jwt.exceptions.TokenInvalidError("Unsupported JWT header key.")
+
+            try:
+                header = jwt.get_unverified_header(token)
+            except jwt.InvalidTokenError as e:
+                raise jwt.exceptions.TokenInvalidError("Malformed JWT header.") from e
+
+            if header.get("typ") != JWT_TYP_HEADERS[token_type]:
+                raise jwt.exceptions.TokenInvalidError(
+                    f"Invalid token type: expected '{token_type}', got '{header.get('typ')}'."
+                )
+
             self.decoded_token = jwt.decode(token,
                                             get_certificate_key(client_id=self.client_id, cert='public'),
                                             audience=audience,
