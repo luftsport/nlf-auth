@@ -320,16 +320,19 @@ def revoke():
 @app.route('/verify', methods=['POST'])
 def verify():
     token_hint = request.form.get('token_type_hint', None)
-    token = request.get_json(force=True).get('access_token', None)
-    client_id = request.get_json(force=True).get('client_id', None)
+    token = request.form.get('access_token', None)
+    client_id = request.form.get('client_id', None)
+    client_secret = request.form.get('client_secret', None)
 
     _auth = Auth(client_id)
 
-    if token is not None:
-        if _auth.verify_token(token, token_type=token_hint, verify_jti=False) is True:
-            return json.dumps({
-                'access_token': token
-            }), 200
+    if _auth.verify_client_secret(client_secret) is True:
+
+        if token is not None:
+            if _auth.verify_token(token, token_type=token_hint, verify_jti=False) is True:
+                return json.dumps({
+                    token_hint: token
+                }), 200
 
     return json.dumps({
         'error': 'access_denied'
@@ -454,7 +457,8 @@ def confluence_user():
         if _auth._get_client() is None or len(_auth._get_client()) == 0 or client_id not in LEGACY_CLIENTS_ALLOWED:
             return process_error('invalid_request')
 
-        if not _auth.verify_token(token, token_type='id_token', audience=client_id):
+        # Legacy support for at when it should be id
+        if not _auth.verify_token(token, token_type='access_token', audience=client_id):
             return jsonify({"error": "invalid_token"}), 401
 
         claims = _auth.decoded_token  # set by verify_token()
