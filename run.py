@@ -116,7 +116,7 @@ def openid_configuration():
         "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": ["RS256"],
         "token_endpoint_auth_methods_supported": ["client_secret_post"],
-        "scopes_supported": ["read", "openid", "profile", "email"],
+        "scopes_supported": ["read"],  # Only read supported so far in all clients leave rest out until implemented ["openid", "profile", "email"],
         "claims_supported": [
             "sub",
             "person_id",
