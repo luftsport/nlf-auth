@@ -183,7 +183,7 @@ class Auth:
     def verify_client_id(self, client_id: str) -> bool:
         return _verify_client_id(client_id)
 
-    def validate_redirect_uri(self, redirect_uri: str, has_state_or_pkce: bool = False) -> bool:
+    def verify_redirect_uri(self, redirect_uri: str, has_state_or_pkce: bool = False) -> bool:
         """
         Use urllib to parse the users redirect_uri and compare to the clients
         Verify according to the RFC scheme
