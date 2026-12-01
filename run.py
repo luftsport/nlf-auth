@@ -1,7 +1,7 @@
 import json
 import time
 import urllib.parse as urlparse
-from auth import Auth, generate_state, decode_state, _get_client_id_from_token
+from auth import Auth, generate_state, decode_state, _get_client_id_from_token, _verify_client_id
 from flask import Flask, redirect, render_template, request, jsonify, send_file, abort
 from urllib.parse import urlencode
 from settings import (
@@ -163,6 +163,7 @@ def oidc_proxy_chain():
     The main entry point for OIDC
 
     Just check, build a state parameter then redirect; proxy chain
+
     :return:
     """
     try:
@@ -172,6 +173,11 @@ def oidc_proxy_chain():
         response_type = request.args.get('response_type', None)
         scope = request.args.get('scope', None)
         shebang = int(request.args.get('shebang', 0))
+        # Support user supplied state @TODO implement in server state
+        state = None  # request.args.get("state", None)
+        # Support pkce @TODO implement in authorize and token, in RFC 7636 method defaults to plain but oauth 2.1 disregards and treats as S256 so allow only S256
+        code_challenge = request.args.get("code_challenge", None)
+        code_challenge_method = request.args.get("code_challenge_method", None)
 
         if None in [client_id, redirect_uri, response_type]:
             return process_error('invalid_request', redirect_uri=redirect_uri, shebang=shebang)
@@ -181,7 +187,7 @@ def oidc_proxy_chain():
             return process_error('invalid_request')
 
         # First verify redirect_uri
-        if not _auth.verify_redirect_uri(redirect_uri):
+        if not _auth.verify_redirect_uri(redirect_uri, bool(state or code_challenge)):
             return process_error('invalid_request')
 
         if scope is None or _auth.verify_scope(scope) is False:
@@ -248,13 +254,13 @@ def oidc_ret():
 
                     token = _auth.generate_access_token(state=decoded_state.get('state', None), token_type='code')
 
-                    # User successfully authenticated! 'state':
+                    # User successfully authenticated, add new entries
                     new_entries = {
                         _auth.client.get('response_type', 'access_token'): token,
                         'token_type': 'JWT',
                         'expires_in': JWT_INTITAL,
                         'scope': _auth.client.get('scope', 'read'),
-                        'id_token': authorization.get('id_token', None),
+                        'id_token': authorization.get('id_token', None),  # @TODO add to jwt as upstream_id_token claim
                     }
                     if client_state is not None:
                         new_entries['state'] = client_state
@@ -514,11 +520,7 @@ def token():
                     _auth.client_id = _auth.decoded_token.get('client_id')
                     _auth.melwin_id = _auth.decoded_token.get('melwin_id', 0)
 
-                    if grant_type == 'authorization_code':
-                        access_token = _auth.generate_access_token(expiry=JWT_INTITAL, token_type='access_token')
-                    elif grant_type == 'refresh_token':
-                        access_token = _auth.generate_access_token(expiry=JWT_LIFE_SPAN, token_type='access_token')
-
+                    access_token = _auth.generate_access_token(expiry=JWT_INTITAL, token_type='access_token')
                     refresh_token = _auth.generate_refresh_token(expiry=JWT_LIFE_SPAN)
                     id_token = _auth.generate_id_token(expiry=JWT_LIFE_SPAN)
                     state = _auth.decoded_token.get('state', None)
@@ -546,6 +548,10 @@ def token():
                 'error': 'access_denied'
             }), 401
 
+        else:
+            return json.dumps({
+                'error': 'unsupported_grant_type'
+            }), 400
 
     except Exception as e:
         app.logger.exception("Error while generating access_token")
@@ -566,15 +572,17 @@ def logout():
     if client_id is not None:
         _auth = Auth(client_id)
 
-        if _auth.verify_token(id_token, token_type='id_token', verify_jti=False, audience=client_id) is False:
-            return jsonify({"error": "invalid_token"}), 401
-
         if redirect_url is not None and _auth.verify_redirect_uri(redirect_url):
             redirect_uri = redirect_url
         elif redirect_uri is not None and _auth.verify_redirect_uri(redirect_uri) is True:
             redirect_uri = redirect_uri
         else:
             return jsonify({"error": "invalid_request"}), 401
+
+        if _auth.verify_token(id_token, token_type='id_token', verify_jti=False, audience=client_id) is False:
+
+            if _verify_client_id(client_id) is False and _auth.verify_redirect_uri(redirect_uri) is False:
+                return jsonify({"error": "invalid_request"}), 401
 
         _state = generate_state({'client_id': client_id, 'redirect_url': redirect_uri})
         params = {

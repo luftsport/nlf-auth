@@ -14,6 +14,7 @@ from settings import (
 import lungo
 from flask import current_app as app
 import hmac
+from urllib.parse import urlsplit, unquote, parse_qsl
 from jti import create_jti, redeem_jti
 
 
@@ -182,11 +183,73 @@ class Auth:
     def verify_client_id(self, client_id: str) -> bool:
         return _verify_client_id(client_id)
 
-    def verify_redirect_uri(self, redirect_uri):
+    def validate_redirect_uri(self, redirect_uri: str, has_state_or_pkce: bool = False) -> bool:
+        """
+        Use urllib to parse the users redirect_uri and compare to the clients
+        Verify according to the RFC scheme
+        :param redirect_uri:
+        :param has_state_or_pkce:  defaults to False
+        :return: bool
+        """
+        try:
+            if not redirect_uri or not self.client.get('redirect_uri', None):
+                raise ValueError("Missing user or client config redirect_uri.")
 
-        if self.client is not None:
-            if redirect_uri.startswith(self.client.get('redirect_uri', None)):
-                return True
+            user = urlsplit(redirect_uri)
+            cfg = urlsplit(self.client.get('redirect_uri'))
+
+            if not user.scheme or user.scheme != cfg.scheme:
+                raise ValueError("Redirect scheme mismatch.")
+            if not user.hostname or user.hostname != cfg.hostname:
+                raise ValueError("Redirect hostname mismatch.")
+
+            # RFC 6749 Section 3.1.2
+            if user.username or user.password or user.fragment:
+                raise ValueError("Credentials and fragments are forbidden in redirect_uri.")
+
+            # We only allow 127.0.0.1 but RFC allows all
+            is_loopback = cfg.hostname in {"127.0.0.1", "localhost", "::1"}
+            if cfg.port is not None or not is_loopback:
+                if user.port != cfg.port:
+                    raise ValueError("Redirect port mismatch.")
+
+            # Check for path traversal
+            raw_path = user.path or "/"
+            decoded_path = unquote(raw_path)
+            if ".." in decoded_path.split("/") or "//" in decoded_path:
+                raise ValueError("Path traversal is not allowed in redirect_uri.")
+
+            # Have we configured for any path (ending with / or a distinct path /oauth/callback?)
+            cfg_path = cfg.path or "/"
+            is_prefix_match = cfg_path.endswith("/")
+            if is_prefix_match:
+                if not raw_path.startswith(cfg_path):
+                    raise ValueError("Redirect path outside allowed prefix.")
+            else:
+                if raw_path != cfg_path:
+                    raise ValueError("Redirect path must match client configured callback exactly.")
+
+            # Check if the user supplied a query, client config query will always be none
+            # Require a user suplpied state or challenge if query params are present
+            # Allowed in RFC due to legacy clients
+            # @TODO: only allow client supplied state?
+            if user.query != cfg.query:
+                # Allow extra query parameters ONLY if state or PKCE challenge is present
+                if has_state_or_pkce is False:
+                    raise ValueError("Query parameters in redirect_uri require state or code_challenge.")
+
+                # Block reserved OAuth2 callback parameter names inside redirect_uri query
+                reserved_params = {"code", "state", "error", "error_description", "error_uri"}
+                query_keys = {k for k, _ in parse_qsl(user.query, keep_blank_values=True)}
+                if bool(query_keys.intersection(reserved_params)) is True:
+                    raise ValueError("Reserved OAuth2 parameters are not allowed inside redirect_uri.")
+
+            return True
+
+        except ValueError as e:
+            app.logger.exception('Could not verify the user supplied redirect_uri against the clients allowed redirect_uri')
+        except Exception as e:
+            app.logger.exception('Verification of redirect_uri failed')
 
         return False
 
