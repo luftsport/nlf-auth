@@ -446,12 +446,9 @@ def confluence_user():
         token = parts[1]
 
         # Verify client_id and the token
-        _auth = Auth(None)
-        client_id = _auth.get_client_id_from_token(token)
-
+        client_id = _get_client_id_from_token(token)
         if not client_id:
             return jsonify({"error": "invalid_token"}), 401
-
         _auth = Auth(client_id)
 
         if _auth._get_client() is None or len(_auth._get_client()) == 0 or client_id not in LEGACY_CLIENTS_ALLOWED:
