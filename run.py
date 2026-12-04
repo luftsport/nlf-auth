@@ -457,8 +457,8 @@ def confluence_user():
         if _auth._get_client() is None or len(_auth._get_client()) == 0 or client_id not in LEGACY_CLIENTS_ALLOWED:
             return process_error('invalid_request')
 
-        # Legacy support for at when it should be id
-        if not _auth.verify_token(token, token_type='access_token', audience=client_id):
+        # Legacy support for at when it should be id token.
+        if not _auth.verify_token(token, token_type='access_token', audience=None):
             return jsonify({"error": "invalid_token"}), 401
 
         claims = _auth.decoded_token  # set by verify_token()
